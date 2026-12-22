@@ -1,0 +1,12 @@
+Use the built-in image generation tool exactly once to paint one turnaround sheet, then copy the generated PNG unchanged to {out} . Do not draw with code, do not edit the picture, do not open or use any other picture, do not change any other file. Reply with the path only.
+
+Give the image tool both attached images as references, in this order, and this brief:
+
+2D GAME CHARACTER TURNAROUND: the same character standing still, seen from eight directions. Wide 2:1 landscape canvas at the highest available resolution, 4 equal columns x 2 rows = 8 cells. Fully transparent background. No grid lines, numbers, text, floor or shadow.
+IMAGE 1 is the design authority: my own original game character. IMAGE 2 is the layout chart: paint the character directly OVER the mannequin of each cell, same height, same feet, same facing. The dark mark on the mannequin head shows where the face looks.
+CELLS, top row: 1 front view, 2 front three-quarter view facing screen RIGHT, 3 side profile facing screen RIGHT, 4 rear three-quarter view facing away and screen RIGHT. Bottom row: 5 straight back view, 6 rear three-quarter view facing away and screen LEFT, 7 side profile facing screen LEFT, 8 front three-quarter view facing screen LEFT.
+All eight have exactly the same height, head size and proportions as image 1 ({tall} heads tall, all hair fits the mannequin's head ball): top of the hair and soles sit on the same two lines as the mannequin. Standing straight, arms relaxed at the sides, both hands EMPTY, no weapon anywhere. ORANGE = RIGHT hand and foot, BLUE = LEFT hand and foot.
+DESIGN, identical in every cell: {design}
+STYLE: {style}
+Never paint the mannequin or its colours. Keep each figure inside its own cell with clear empty space around it. The background is empty alpha 0 right up to the outline.
+{fix}

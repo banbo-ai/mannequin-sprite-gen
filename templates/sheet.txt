@@ -1,0 +1,18 @@
+Use the built-in image generation tool exactly once to paint one sprite sheet, then copy the generated PNG unchanged to {out} . Do not draw with code, do not edit the picture, do not open or use any other picture, do not change any other file. Reply with the path only.
+
+Give the image tool all three attached images as references, in this order, and this brief:
+
+2D GAME SPRITE SHEET of one continuous action by one character, alone, with nobody and nothing else in the picture. Wide 2:1 landscape canvas at the highest available resolution, 4 equal columns x 2 rows = 8 cells, read left to right, top row first. Fully transparent background. No grid lines, numbers, text, floor, shadow, slash trails, glow, speed lines or effects.
+IMAGE 1 is the design authority: my own original game character. IMAGE 2 is the same character turned to the required camera direction, with the exact body proportions to keep.
+IMAGE 3 is the exact pose and layout chart. In every cell paint the character directly OVER the mannequin of that cell, like tracing over a 3D block-in: top of the hair, chin, shoulders, belt, knees, soles, both hands and the weapon land on the same spots, same size, same angles, same foreshortening. Do not redesign, straighten or simplify a pose. ORANGE = the RIGHT hand and RIGHT foot, BLUE = the LEFT hand and LEFT foot, The mannequin has real hands: copy how each hand is turned, which side the thumb is on and how far the fingers are closed. The right fist closes around the handle with the thumb next to the crossguard, the same grip in every cell. RED = the weapon: handle at the fist, tip where the red tip is. The dark mark on the mannequin head shows where the face looks. Never paint the mannequin, its joints or its colours.
+CAMERA: {view}. The camera never moves; the body turns under it as listed per cell.
+POSES (follow the chart whenever in doubt):
+{poses}
+PROPORTIONS, identical in all 8 cells: exactly as in images 1 and 2. The mannequin's head ball is the bare skull: the chin sits on its bottom edge and the hair adds only a thin layer around it. Hair top to chin is {head} percent of the standing height, so the figure is {tall} heads tall. BUILD: {build}. The usual mistake here is a head and hair 25 percent too LARGE for the body: paint the head and hair clearly SMALLER than feels natural. The torso and legs keep their size.
+BODY ACTION: paint every forward fold, backward arch, twist and wide stride as strongly as the chart shows. Never straighten the torso toward a normal standing pose. Each sole lands exactly on the orange or blue foot of the chart, neither wider apart nor closer together: seen from the front, the back or three-quarter, a long step looks SHORT, and the back boot stays close behind the front leg instead of far out to the side.
+WEAPON: {weapon} It is always in the RIGHT hand and only one exists. The left hand is empty. The angle given per cell is exact: a blade tilted 15 degrees on the chart is painted tilted 15 degrees. It leaves the fist on one side only.
+DESIGN, identical in every cell: {design}
+Cloth and hair trail behind the direction the body just moved. They never hide the weapon or both legs. Exactly two hands and two feet, one of each side.
+STYLE: {style}
+Keep the whole figure and the weapon tip inside its own cell with clear empty space around it. The background is empty alpha 0 right up to the outline.
+{fix}

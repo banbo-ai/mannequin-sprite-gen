@@ -1,0 +1,107 @@
+"""그림 AI 없이 설치와 맞추기 코드를 확인한다. 한도를 쓰지 않는다.
+
+  python selftest.py [작업 폴더]
+
+마네킹 그림을 일부러 키우거나 줄이고 칸마다 다르게 밀어 놓은 뒤, bake.py 가 원래 크기와 자리를 되찾는지 잰다.
+한 칸은 칼을 지우고 한 칸은 칼을 돌려서 check.py 가 찾아내는지도 본다. 임시 폴더에서만 돌고 작업 폴더는 읽기만 한다.
+"""
+import os
+import shutil
+import sys
+import tempfile
+
+import numpy as np
+from PIL import Image
+
+import bake
+import check
+import mannequin
+import steady
+from common import SHEET, cell_box, load, save
+
+DIR = 'SE'
+WRONG = {1: (1.07, 14, -10), 2: (0.94, -12, 9)}          # 장 번호: 크기, 가로, 세로 어긋남
+
+
+def dye(im, rows, rx, ry):
+    """마네킹은 온통 회색이라 머리 넓이를 잴 수 없다. 머리 위쪽에 머리카락처럼 색을 입힌다."""
+    a = np.asarray(im).copy()
+    y, x = np.ogrid[:a.shape[0], :a.shape[1]]
+    for q in rows:
+        x0, y0, _, _ = cell_box(q['cell'] % 8)
+        cx, cy = q['head'][0] + x0, q['head'][1] + y0
+        m = (((x - cx) / rx) ** 2 + ((y - cy) / ry) ** 2 < 1) & (y < cy) & (a[..., 0] > 150) & (a[..., 2] > 150)
+        a[m, :3] = (a[m, :3] * [0.85, 0.42, 0.25]).astype(np.uint8)
+    return Image.fromarray(a)
+
+
+def main(src):
+    with tempfile.TemporaryDirectory() as t:
+        ch = load(f'{src}/character.json')
+        ch['body']['guide_head'] = 1.0            # 마네킹을 그림 대신 쓰므로 머리 공을 원래 크기로 둔다
+        save(f'{t}/character.json', ch)
+        shutil.copy(f'{src}/motion.json', t)
+        mannequin.guide(t, [DIR])
+        os.makedirs(f'{t}/build/raw')
+        os.makedirs(f'{t}/build/reference')
+        lay = load(f'{t}/build/layout.json')
+        b = {**mannequin.BODY, **load(f'{t}/character.json')['body']}
+        size = lambda px: (b['head_w'] * 0.54 * px, b['head_h'] * 0.54 * px)
+        turn = dye(Image.open(f'{t}/build/guide/turn.png'), lay['turn'], *size(lay['turn_px']))
+        r = next(r for r in lay['turn'] if r['dir'] == DIR)
+        turn.crop(cell_box(r['cell'])).save(f'{t}/build/reference/{DIR}.png')
+        alone = [g[0] for g in steady.groups([mannequin.solve(q, b) for q in mannequin.read(t)[2]]) if len(g) == 1]      # 자세가 같은 칸은 이웃 그림으로 저절로 메워지므로 뺀다
+        seen = [r['cell'] for r in lay['rows'] if r['dir'] == DIR and r['cell'] in alone and r.get('blade_seen', 0) > 0.9
+                and np.hypot(*(np.array(r['tip']) - r['hand'])) > 25 * lay['px'] and r['cell'] < 8]
+        gone, bent = seen[0], seen[-1]
+        for p, (k, dx, dy) in WRONG.items():
+            here = [r for r in lay['rows'] if r['dir'] == DIR and r['cell'] // 8 == p - 1]
+            im = dye(Image.open(f'{t}/build/guide/{DIR}{p}.png'), here, *size(lay['px']))
+            o = Image.new('RGBA', SHEET, (0, 0, 0, 0))
+            for i in range(8):
+                c = np.asarray(im.crop(cell_box(i))).copy()
+                red = (c[..., 0] > 90) & (c[..., 1] < 50) & (c[..., 2] < 60)
+                row = next((r for r in lay['rows'] if r['dir'] == DIR and r['cell'] == (p - 1) * 8 + i), None)
+                if p == 1 and i in (gone, bent):
+                    knife = c.copy()
+                    knife[~red, 3] = 0
+                    c[red, 3] = 0
+                    if i == bent:
+                        turned = Image.fromarray(knife).rotate(28, Image.BICUBIC, center=tuple(row['hand']))
+                        c = np.asarray(Image.alpha_composite(Image.fromarray(c), turned))
+                w, h = c.shape[1], c.shape[0]
+                big = Image.fromarray(c).resize((round(w * k), round(h * k)), Image.LANCZOS)
+                x0, y0, _, _ = cell_box(i)
+                x0, y0 = x0 + (0, 9, -7, 5, -9, 8, -4, 6)[i], y0 + (5, -8, 9, -6, 0, 8, -9, 4)[i]          # 칸마다 다르게 흔든다
+                o.alpha_composite(big.crop((max(0, -(x0 + dx + (w - big.width) // 2)), max(0, -(y0 + dy + (h - big.height) // 2)), big.width, big.height)),
+                                  (max(0, x0 + dx + (w - big.width) // 2), max(0, y0 + dy + (h - big.height) // 2)))
+            o.save(f'{t}/build/raw/{DIR}{p}.png')
+        bake.main(t, [DIR])
+        put = load(f'{t}/build/placed/{DIR}.json')['cells']
+        os.makedirs(f'{t}/build/check')
+        _, bad, _, play = check.one((t, DIR))
+        ok = True
+        for p, (k, _, _) in WRONG.items():
+            back = put[(p - 1) * 8]['scale'] * k
+            good = abs(back - 1) < 0.02
+            ok &= good
+            print(f"{p}번 장: {k * 100 - 100:+.0f}% 어긋난 그림이 {back * 100 - 100:+.1f}%까지 돌아옴", '통과' if good else '실패')
+        shake = max((v for v in play['head_jump'] if v is not None), default=99)
+        ok &= shake < 1.5
+        print(f'칸마다 흔든 머리가 이웃한 칸 사이 키의 {shake}%까지 잡힘', '통과' if shake < 1.5 else '실패')
+        for name, i, word in (('지운 칼', gone, '무기가'), ('28도 돌린 칼', bent, '무기 각도')):
+            good = any(x.startswith(f'{DIR} {i + 1}번') and word in x for x in bad)
+            ok &= good
+            print(f'{i + 1}번 칸의 {name}을 찾음', '통과' if good else '실패')
+        rest = [x for x in bad if not x.startswith((f'{DIR} {gone + 1}번', f'{DIR} {bent + 1}번'))]
+        ok &= len(rest) <= 1
+        print(f'멀쩡한 칸을 잘못 잡은 것 {len(rest)}개', '통과' if len(rest) <= 1 else '실패')
+        for x in rest:
+            print('   ', x)
+        print('모두 통과' if ok else '실패한 항목이 있습니다')
+        return ok
+
+
+if __name__ == '__main__':
+    here = os.path.dirname(os.path.abspath(__file__))
+    raise SystemExit(0 if main(sys.argv[1] if len(sys.argv) > 1 else os.path.join(here, '..', 'examples', 'step-slash')) else 1)
