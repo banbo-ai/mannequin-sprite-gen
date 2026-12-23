@@ -8,6 +8,7 @@
 축: x = 캐릭터의 오른쪽, y = 앞, z = 위.  각도: turn 은 +가 왼쪽, lean 은 +가 앞으로 숙임, tilt 는 +가 오른쪽.
 """
 import copy
+import json
 import math
 import os
 import sys
@@ -23,6 +24,7 @@ BODY = dict(head_h=20, head_w=17, neck=3, torso=28, shoulder_w=22, hip_w=11, arm
 GREY, DARK, FACE = (206, 210, 218), (96, 104, 120), (48, 54, 68)
 RIGHT, LEFT, RED = (240, 128, 48), (58, 130, 230), (214, 34, 46)
 LIGHT = np.array([-0.35, 0.65, 0.67])
+TIPPED = 0.5          # 공중에서 머리 꼭대기가 화면 위쪽과 60도 넘게 벌어지면 '뒤집힌 칸'으로 다룬다
 
 
 # ---------- 뼈대 ----------
@@ -32,6 +34,17 @@ def rot(turn=0.0, lean=0.0, tilt=0.0):
     x = np.array([[1, 0, 0], [0, math.cos(l), math.sin(l)], [0, -math.sin(l), math.cos(l)]])
     y = np.array([[math.cos(s), 0, math.sin(s)], [0, 1, 0], [-math.sin(s), 0, math.cos(s)]])
     return z @ x @ y
+
+
+def spin(g):
+    """몸을 통째로 돌리는 회전. angle +는 앞으로 구름, -는 뒤로 구름. bank 는 도는 축을 옆으로 기울이고 yaw 는 축을 왼쪽으로 튼다."""
+    q = rot(g.get('yaw', 0), 0, g.get('bank', 0))
+    return q @ rot(0, g['angle'], 0) @ q.T
+
+
+def turning(key):
+    """몸이 뒤집히는 중인가. 0도와 360도는 똑바로 선 자세다."""
+    return 'spin' in key and abs((key['spin']['angle'] + 180) % 360 - 180) > 0.5
 
 
 def unit(v):
@@ -78,10 +91,13 @@ def solve(key, body):
     h = key['hips']
     Rh = rot(h.get('turn', 0), h.get('lean', 0), h.get('tilt', 0))
     hx, hy = h['at']
+    loose = turning(key)
+    # spin 을 쓰는 동작에서는 손과 발의 높이를 뛰지 않은 몸에서 잰다. 뛴 만큼(air) 몸과 함께 올라간다.
+    lift = np.array([0, 0, h.get('air', 0) if 'spin' in key else 0], float)
     # 골반 높이: 디딘 두 발이 모두 닿는 가장 높은 자리를 구한 뒤, drop 만큼만 낮춘다.
     top = leg
     for s in 'RL':
-        if key['foot_' + s]['at'][2] <= 0:
+        if key['foot_' + s]['at'][2] <= 0 and not loose:
             side = Rh[:, 0] * (b['hip_w'] / 2) * (1 if s == 'R' else -1)
             q = J['ankle' + s] - np.array([hx, hy, 0]) - side
             reach = (thigh + shin) * 0.985
@@ -95,19 +111,29 @@ def solve(key, body):
     J.update(hips=hips, waist=waist, neck=neck,
              head=neck + unit(Rc[:, 2] + Rk[:, 2]) * b['neck'] + Rk[:, 2] * b['head_h'] * 0.5)
     for s, k in (('R', 1), ('L', -1)):
+        J['ankle' + s], J['ball' + s] = J['ankle' + s] + lift, J['ball' + s] + lift
         J['hip' + s] = hips + Rh[:, 0] * k * b['hip_w'] / 2
-        pole = J['fwd' + s] + Rh[:, 0] * k * 0.25
+        e = key.get('knee_' + s)                         # 적지 않으면 무릎은 발끝 쪽으로 굽는다
+        pole = np.array(e, float) if e else J['fwd' + s] + Rh[:, 0] * k * 0.25
         J['knee' + s], J['ankle' + s], short['다리' + s] = two_bone(J['hip' + s], J['ankle' + s], thigh, shin, pole)
         J['shoulder' + s] = neck + Rc[:, 0] * k * b['shoulder_w'] / 2 - Rc[:, 2] * 2.5
-        t = np.array(key['hand_' + s], float) + np.array([hx, hy, 0])
+        t = np.array(key['hand_' + s], float) + np.array([hx, hy, 0]) + lift
         e = key.get('elbow_' + s)
         pole = np.array(e, float) if e else Rc @ np.array([0.7 * k, -0.6, -0.8])
         J['elbow' + s], J['hand' + s], short['팔' + s] = two_bone(J['shoulder' + s], t, upper, fore, pole)
     J['fistR'], J['fistL'] = key.get('fist_R', 0.3), key.get('fist_L', 0.3)
     J['blade'] = np.array(key['aim'], float) if len(key['aim']) == 3 else aim(*key['aim'])
+    J['up'] = np.array([0, 0, 1.0])                      # 발등 쪽. 몸을 돌리면 발도 함께 돈다
+    if loose:                                            # 웅크린 자세를 골반 둘레로 통째로 돌린다
+        S = spin(key['spin'])
+        for n in J:
+            if n[:4] == 'fist':
+                continue
+            J[n] = S @ J[n] if n in ('up', 'blade', 'fwdR', 'fwdL') else hips + S @ (J[n] - hips)
+        Rh, Rc, Rk = S @ Rh, S @ Rc, S @ Rk
     J['edge'] = np.array(key.get('_edge', [0, 0, 1.0]), float)
     J['tip'] = J['handR'] + J['blade'] * b['weapon_len']
-    J.update(Rh=Rh, Rc=Rc, Rk=Rk, short=short, planted={s: key['foot_' + s]['at'][2] <= 0 for s in 'RL'})
+    J.update(Rh=Rh, Rc=Rc, Rk=Rk, short=short, planted={s: key['foot_' + s]['at'][2] <= 0 and not loose and not lift[2] > 0 for s in 'RL'})
     return J
 
 
@@ -204,7 +230,7 @@ def parts(J, body):
             cap(M + (Z - M) * 0.55, M + (Z - M) * 0.78, r2 * 1.35, r2 * 1.3, col, tag)
         ell(J['shoulder' + s], np.eye(3), (r * 1.15,) * 3, DARK)
         heel = J['ankle' + s] - unit(J['ball' + s] - J['ankle' + s]) * 1.0
-        low = np.array([0, 0, 1.0])
+        low = J['up']
         cap(heel - low * 0.9, J['ball' + s] + low * 0.5, 2.9, 2.5, col, 'foot' + s)
         cap(J['ball' + s] + low * 0.5, J['ball' + s] + J['fwd' + s] * b['foot'] * 0.28 + low * 0.3, 2.5, 1.9, col, 'foot' + s)
     if b['weapon_len'] > 0:
@@ -290,6 +316,9 @@ def read(folder):
             for n, v in keys[i - 1].items():
                 if n not in k and n not in ('name', 'say', 'ms', 'hit'):
                     k[n] = copy.deepcopy(v)
+    first = next((i for i, k in enumerate(keys) if 'spin' in k), 0)
+    for k in keys[:first]:                # 처음 도는 칸 앞은 0도로 채워 부드럽게 이어지게 한다
+        k['spin'] = {**keys[first]['spin'], 'angle': 0}
     edges(keys, ch['body'])
     return ch, mo, keys
 
@@ -307,6 +336,12 @@ def between(a, b, t):
     u, v = aim(*a['aim']), aim(*b['aim'])
     w = math.acos(max(-1, min(1, float(u @ v))))
     k['aim'] = (u if w < 1e-4 else (math.sin((1 - t) * w) * u + math.sin(t * w) * v) / math.sin(w)).tolist()
+    if '_edge' in a and '_edge' in b:     # 칼날 면은 앞뒤가 같다. 두 칸이 서로 반대로 적혀 있으면 한쪽을 뒤집어야 중간에서 칼이 실처럼 가늘어지지 않는다
+        d = (spin(k['spin']) if turning(k) else np.eye(3)) @ np.array(k['aim'])
+        e, f = np.array(a['_edge'], float), np.array(b['_edge'], float)
+        e = e + ((f if e @ f >= 0 else -f) - e) * t
+        e = e - d * (e @ d)
+        k['_edge'] = unit(e if np.linalg.norm(e) > 0.1 else np.cross(d, [1, 0, 0])).tolist()
     return k
 
 
@@ -316,6 +351,11 @@ def report(keys, body):
     deg = lambda a, m, b: 180 - math.degrees(math.acos(max(-1, min(1, float(unit(a - m) @ unit(b - m))))))
     for i, k in enumerate(keys):
         J = solve(k, body)
+        if abs(k['hips'].get('lean', 0)) > 75 and not J['planted']['R'] and not J['planted']['L']:
+            bad.append(f"{i + 1}번 골반을 {k['hips']['lean']:.0f}도 숙임. 몸을 통째로 돌리려면 hips 의 lean 대신 spin 을 쓴다(무릎이 반대로 꺾인다)")
+        under = min(float(J[m][2]) for m in ('head', 'neck', 'hips', 'handR', 'handL', 'kneeR', 'kneeL', 'ankleR', 'ankleL'))
+        if under < 0:
+            bad.append(f'{i + 1}번 몸이 바닥 아래로 {-under:.0f}만큼 내려감. air 를 올린다')
         for n, v in J['short'].items():
             if v > 1.0:
                 bad.append(f'{i + 1}번 {n[:-1]}({n[-1]})가 {v:.0f}만큼 닿지 않음')
@@ -323,10 +363,15 @@ def report(keys, body):
             bend = deg(J['hip' + s], J['knee' + s], J['ankle' + s])
             if J['planted'][s] and bend > 100:
                 bad.append(f'{i + 1}번 디딘 무릎({s})이 {bend:.0f}도 굽음')
-            if i and J['planted'][s] and keys[i - 1]['foot_' + s]['at'][2] <= 0:
+            if i and J['planted'][s] and solve(keys[i - 1], body)['planted'][s]:
                 a, b = np.array(keys[i - 1]['foot_' + s]['at'][:2]), np.array(k['foot_' + s]['at'][:2])
                 if np.hypot(*(b - a)) > 1:
                     bad.append(f'{i + 1}번 디딘 발({s})이 {np.hypot(*(b - a)):.0f}만큼 미끄러짐')
+    if any(turning(k) for k in keys):
+        J = [solve(k, body) for k in keys]
+        for p in range(sheets(len(keys))):    # 크기는 똑바로 서서 발을 디딘 칸으로 맞춘다
+            if sum(j['Rk'][2, 2] > 0.93 and any(j['planted'].values()) for j in J[p * PER:p * PER + PER]) < 2:
+                bad.append(f'{p + 1}번째 장에 똑바로 서서 발을 디딘 칸이 둘보다 적음. 그림의 크기를 맞추기 어렵다')
     return bad
 
 
@@ -348,12 +393,25 @@ def preview(folder):
             t = max(0, j - (n - move)) / move
             seq.append(between(k, nxt, t))
     order = ['NW', 'N', 'NE', 'W', None, 'E', 'SW', 'S', 'SE']
-    W, H, px = 400, 330, 2.0
-    jobs = [(solve(k, body), body, d, elev, px, (W, H), (W // 2, 272)) for k in seq for d in order if d]
+    W, H, px, gy = 400, 330, 2.0, 272
+    J, find, use = [], {}, []             # 멈춰 있는 동안의 같은 자세는 한 번만 그린다
+    for k in seq:
+        q = json.dumps(k, sort_keys=True, default=float)
+        if q not in find:
+            find[q] = len(J)
+            J.append(solve(k, body))
+        use.append(find[q])
+    pts = np.array([[view(d, elev) @ j[m] for m in ('head', 'tip', 'handL', 'ankleR', 'ankleL')] for j in J for d in order if d]).reshape(-1, 3)
+    wide, top = np.abs(pts[:, 0]).max() + 12, pts[:, 1].max() + 14
+    if any(k['hips'].get('air', 0) > 0 for k in keys) and (wide * px > W / 2 or top * px > gy):          # 높이 뛰는 동작은 칼끝까지 보이게 줄인다
+        px = min(W / 2 / wide, (H - 30) / (top + 14))
+        gy = round(H - 16 - 14 * px)
+    jobs = [(j, body, d, elev, px, (W, H), (W // 2, gy)) for j in J for d in order if d]
     with ProcessPoolExecutor(WORKERS) as ex:
         pics = list(ex.map(_one, jobs, chunksize=8))
-    frames, at = [], 0
-    for k in seq:
+    frames = []
+    for n in use:
+        at = n * len(DIRS)
         o = Image.new('RGB', (W * 3, H * 3), (238, 234, 226))
         t = ImageDraw.Draw(o)
         for g, d in enumerate(order):
@@ -389,6 +447,9 @@ def record(J, body, d, elev, px, origin, T, names, cell):
              chin=at(J['head'] - J['Rk'][:, 2] * body.get('head_h', 20) / 2)[1], chest=at(J['neck'])[1], belt=at(J['hips'])[1],
              knee=at((J['kneeR'] + J['kneeL']) / 2)[1], lean=round(math.degrees(math.acos(max(-1, min(1, J['Rc'][2, 2]))))),
              feet={s: dict(at=at(J['ball' + s] * floor), planted=J['planted'][s]) for s in 'RL'})
+    if V[1] @ J['Rk'][:, 2] < TIPPED and not any(J['planted'].values()):                    # 공중에서 뒤집힌 칸은 몸통이 향하는 쪽과 두 발의 실제 자리도 적는다
+        u = V @ unit(J['neck'] - J['hips'])
+        r.update(tipped=True, torso_up=[round(float(v), 3) for v in u], soles={s: at(J['ball' + s]) for s in 'RL'})
     b = {**BODY, **body}
     ball = math.pi * b['head_w'] * b['head_h'] / 4 * (b['guide_head'] * px) ** 2
     r['head_seen'] = round(min(1.0, float((T == names.index('head')).sum()) / ball), 2)          # 팔이나 칼에 가려지지 않은 비율

@@ -12,6 +12,7 @@ import tempfile
 
 import numpy as np
 from PIL import Image
+from scipy import ndimage as nd
 
 import bake
 import check
@@ -35,6 +36,16 @@ def dye(im, rows, rx, ry):
     return Image.fromarray(a)
 
 
+def turnover():
+    """몸을 통째로 돌려도 관절 사이의 거리가 그대로이고, 한 바퀴를 다 돌면 제자리인가."""
+    k = dict(mannequin.idle_keys({})[0], foot_R=dict(at=[6, 14, 28]), foot_L=dict(at=[-6, 14, 28]))
+    k['hips'] = dict(at=[0, 0], air=45)
+    turn = lambda a: mannequin.solve({**k, 'spin': dict(angle=a, bank=10, yaw=20)}, {})
+    A, B, C = turn(0), turn(200), turn(360)
+    far = lambda J: np.array([np.linalg.norm(J[a] - J[b]) for a in steady.JOINTS for b in steady.JOINTS])
+    return max(np.abs(far(A) - far(B)).max(), *(np.abs(A[m] - C[m]).max() for m in steady.JOINTS)) < 1e-6 and B['Rk'][2, 2] < -0.5
+
+
 def main(src):
     with tempfile.TemporaryDirectory() as t:
         ch = load(f'{src}/character.json')
@@ -53,6 +64,14 @@ def main(src):
         alone = [g[0] for g in steady.groups([mannequin.solve(q, b) for q in mannequin.read(t)[2]]) if len(g) == 1]      # 자세가 같은 칸은 이웃 그림으로 저절로 메워지므로 뺀다
         seen = [r['cell'] for r in lay['rows'] if r['dir'] == DIR and r['cell'] in alone and r.get('blade_seen', 0) > 0.9
                 and np.hypot(*(np.array(r['tip']) - r['hand'])) > 25 * lay['px'] and r['cell'] < 8]
+        def measurable(i):                        # 칼이 몸 앞을 지나는 칸은 검사가 잴 수 없어 '눈으로 볼 칸'으로만 알린다
+            r = next(r for r in lay['rows'] if r['dir'] == DIR and r['cell'] == i)
+            c = np.asarray(Image.open(f'{t}/build/guide/{DIR}1.png').crop(cell_box(i)))
+            al = c[..., 3] > 128
+            red = (c[..., 0] > 90) & (c[..., 1] < 50) & (c[..., 2] < 60)
+            wide = nd.binary_dilation(al & ~red, iterations=round(3 * lay['px']))
+            return check.blade(al, wide, np.array(r['hand']), np.array(r['tip'])) is not None
+        seen = [i for i in seen if measurable(i)]
         gone, bent = seen[0], seen[-1]
         for p, (k, dx, dy) in WRONG.items():
             here = [r for r in lay['rows'] if r['dir'] == DIR and r['cell'] // 8 == p - 1]
@@ -76,11 +95,13 @@ def main(src):
                 o.alpha_composite(big.crop((max(0, -(x0 + dx + (w - big.width) // 2)), max(0, -(y0 + dy + (h - big.height) // 2)), big.width, big.height)),
                                   (max(0, x0 + dx + (w - big.width) // 2), max(0, y0 + dy + (h - big.height) // 2)))
             o.save(f'{t}/build/raw/{DIR}{p}.png')
+        over = turnover()
+        print('몸을 거꾸로 돌려도 팔다리 길이가 그대로임', '통과' if over else '실패')
         bake.main(t, [DIR])
         put = load(f'{t}/build/placed/{DIR}.json')['cells']
         os.makedirs(f'{t}/build/check')
         _, bad, _, play = check.one((t, DIR))
-        ok = True
+        ok = over
         for p, (k, _, _) in WRONG.items():
             back = put[(p - 1) * 8]['scale'] * k
             good = abs(back - 1) < 0.02

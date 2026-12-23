@@ -229,15 +229,22 @@ def run(q, d, keys, src, hairs, scores, heads, one_head):
     # 머리가 마네킹에서 벗어난 양. 방향마다 똑같이 벗어난 만큼은 그림의 버릇이라 두고, 칸마다 다른 만큼만 바로잡는다
     found = []
     for im, r, p, e, a in zip(first, rows, pts, pick, lean):
+        if r.get('tipped'):                  # 뒤집힌 머리는 기준 머리와 모양이 달라 그려진 그대로 둔다
+            found.append((0.0, 0.0, 0.0, 1.0, None))
+            continue
         h = heads[e]
         f = find_head(h, a, im, *p['head'], U)
         a, b = (np.where(m) for m in (nd.map_coordinates(hairs[len(found)].astype(np.float32), [(Y - src[len(found)][3]) / src[len(found)][1], (X - src[len(found)][2]) / src[len(found)][1]], order=1) > 0.4,
                                       (turned(h, a, size, *p['head'])[..., 3] > 128) & (Y < p['head'][1] + 3 * U)))
         apex = (a[1].mean() - b[1].mean(), np.percentile(a[0], 2) - np.percentile(b[0], 2)) if len(a[0]) > 60 else None
         found.append(f + (apex,))
+    like = [f[0] for f in found]              # 그려진 머리가 기준 머리와 닮은 정도
     shift = [np.subtract(f[4], f[1:3]) for f in found if f[4] and f[0] > 0.75]
     shift = np.median(shift, 0) if len(shift) > 2 else np.zeros(2)
     found = [(0.61, *(np.array(f[4]) - shift), 1.0, f[4]) if f[0] < 0.65 and f[4] else f for f in found]          # 닮은 자리를 못 찾은 칸은 머리카락의 꼭대기와 가운데로 잡는다
+    # 그려진 머리를 그대로 쓸 때, 닮지도 않았고 멀리 벗어난 머리는 팔에 가려 잘못 찾은 것이다. 뒤집힌 머리처럼 옮기지 않는다
+    lost = [bool(r.get('tipped')) or (not one_head and v < 0.7 and np.hypot(*f[1:3]) > 5 * U) for v, f, r in zip(like, found, rows)]
+    found = [(0.0, 0.0, 0.0, 1.0, None) if q else f for q, f in zip(lost, found)]
     good = [f for f, r in zip(found, rows) if f[0] > 0.6 and r['head_seen'] > 0.8]
     usual = np.clip(np.median([f[1:3] for f in good], 0), -2.5 * U, 2.5 * U) if good else np.zeros(2)
     top = [np.clip(usual - f[1:3], (-5 * U, -9 * U), (5 * U, 9 * U)) if f[0] > 0.45 else np.zeros(2) for f in found]
@@ -309,7 +316,7 @@ def run(q, d, keys, src, hairs, scores, heads, one_head):
             im = sample(c, px, py)
             score = nd.map_coordinates(scores[a], [py, px], order=1)
             old = nd.map_coordinates(hairs[a].astype(np.float32), [py, px], order=1) > 0.4
-            if one_head:
+            if one_head and not lost[i]:
                 m, T, names = sil[i]
                 front = np.isin(T, [names.index(v) for v in ('armR', 'armL', 'handR', 'handL', 'grip', 'blade') if v in names])
                 arms = near_line(X, Y, (pts[i]['elbowR'] + pts[i]['handR']) / 2, pts[i]['handR']) < 4 * U                         # 머리 뒤로 넘어가 마네킹에서 안 보이는 팔까지
@@ -321,7 +328,7 @@ def run(q, d, keys, src, hairs, scores, heads, one_head):
                 put = lambda more: turned(heads[pick[i]], lean[i], 2 * r, *at0, more)
                 im[s] = wear(im[s], old[s], put(1.0), put(grew), front[s], arms[s], dict(head=at0), V @ J[i]['Rk'], U, score[s], (pts[i]['head'][1] - (rows[i]['chin'] * k + off)) * -1, grew)
             out[i] = im
-            info[i] = dict(drawn=a, top=[round(float(v), 1) for v in top[a]], foot={s: round(float(v[0]), 1) for s, v in foot[a].items()})
+            info[i] = dict(drawn=a, like=round(like[a], 2), top=[round(float(v), 1) for v in top[a]], foot={s: round(float(v[0]), 1) for s, v in foot[a].items()})
     return out, info
 
 

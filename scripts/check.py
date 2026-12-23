@@ -64,9 +64,12 @@ def flicker(folder, d, put, rows, k, off, U, heads):
     bad, seen, chest = [], [], []
     for im, r, j in zip(ims, rows, J):
         x, y = r['head'][0] * k + off[0], r['head'][1] * k + off[1]
-        e, lean = steady.facing(heads, r)
-        f = steady.find_head(heads[e], lean, im, x, y, U)
-        seen.append(np.array(f[1:3]) / U if f[0] > 0.6 and r['head_seen'] > 0.85 else None)
+        if r.get('tipped'):                  # 뒤집힌 머리는 기준 머리와 견줄 수 없다
+            seen.append(None)
+        else:
+            e, lean = steady.facing(heads, r)
+            f = steady.find_head(heads[e], lean, im, x, y, U)
+            seen.append(np.array(f[1:3]) / U if f[0] > 0.6 and r['head_seen'] > 0.85 else None)
         m = (V @ (j['neck'] + j['hips']) / 2)[:2] * U
         cx, cy = r['origin'][0] * k + off[0] + m[0], r['origin'][1] * k + off[1] - m[1]
         p = im[int(cy - 5 * U):int(cy + 5 * U), int(cx - 5 * U):int(cx + 5 * U)]
@@ -140,6 +143,7 @@ def one(a):
             P, Q = (np.array(r[q]) * k + off[0] for q in ('hand', 'tip'))
             if np.hypot(*(Q - P)) > 12 * U:
                 v = blade(al, nd.binary_dilation(B, iterations=round(1.5 * U)), P, Q)
+                e['blade_hidden'] = v is None    # 칼이 몸 앞뒤를 지나 윤곽으로 잴 수 없는 칸. 사람이 볼 칸으로 알린다
                 if v:
                     e['blade'], e['blade_angle'] = round(float(v[0]), 2), v[1]
                     if v[0] < 0.6:
@@ -192,4 +196,7 @@ if __name__ == '__main__':
         print(f"{d}: 머리 {min(e['head'] for e in r):.2f}~{max(e['head'] for e in r):.2f}, 겹침 {min(e['overlap'] for e in r):.2f}~{max(e['overlap'] for e in r):.2f}, 머리 흔들림 최대 {max((v for v in f['head_jump'] if v is not None), default=0)}%, 다시 볼 것 {len(b)}")
         for x in b:
             print('   ', x)
+        eye = [str(i + 1) for i, e in enumerate(r) if e.get('blade_hidden')]
+        if eye:
+            print(f"    칼이 몸과 겹쳐 재지 못한 칸: {', '.join(eye)}번. 칼이 제대로 있는지 눈으로 보세요")
     print(f'다시 볼 것 {n}개. 겹쳐 본 그림: {folder}/build/check/')

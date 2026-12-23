@@ -1,0 +1,10 @@
+{
+ "picture": "../step-slash/hero.png",
+ "picture_view": "S",
+ "height": 256,
+ "body": {"head_h": 16, "head_w": 15.5, "neck": 3, "torso": 33.5, "shoulder_w": 19, "hip_w": 9.5, "arm": 31, "foot": 11, "limb": 2.9, "weapon_len": 44, "weapon_w": 4.5, "guide_head": 0.82},
+ "build": "a tall slim adult with long legs, the hair no wider than two thirds of the shoulders",
+ "design": "a young adult adventurer with short copper-red hair swept to one side, a calm friendly face and green eyes; a plain navy short jacket with a cream stand-up collar and a single brown belt over it, plain cream trousers, plain dark brown knee boots, plain brown gloves. No cape, no scarf, no hat, no jewellery, no patterns, no scabbard.",
+ "weapon": "one plain straight steel arming sword with a brown grip and a simple straight crossguard, blade about 0.4 of the body height.",
+ "style": "clean hand-painted 2D anime game illustration, thin even dark-brown outline, soft two-step cel shading, matte colours, the same soft light from the upper left in every cell. Not pixel art, not a 3D render."
+}
