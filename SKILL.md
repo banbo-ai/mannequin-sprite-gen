@@ -33,8 +33,8 @@ description: 원화 한 장으로 여러 방향의 2D 공격·이동 스프라�
 4. **안내 그림.** `python mannequin.py guide W`
 5. **방향 기준 그림.** `python draw.py W turn` → 여덟 방향 정지 그림 한 장. 원화와 비율이 같은지 보고, 다르면 다시 그린다. 여기서 틀리면 모든 장이 틀린다.
 6. **두 방향 시험.** `python draw.py W SE1 SE2 E1 E2` → 아래 '맞추고 검사'까지 해 보고 괜찮을 때만 나머지를 그린다. 한 장에 여덟 칸이 들어가므로 8칸 동작이면 `SE1 E1`만 있다.
-7. **나머지.** `python draw.py W all`
-8. **맞추고 검사.** `python bake.py W`, `python check.py W`. `build/check/<방향>.png`(빨간 선이 마네킹)와 `build/preview.gif`를 **직접 본다.** 숫자는 볼 칸을 골라 줄 뿐이다. 칸마다 새로 그린 그림의 깜박임은 `bake.py`가 [알아서 줄인다](references/lessons.md#재생하면-깜박일-때). 완성된 시트를 손으로 고치지 않는다. 다시 구우면 사라진다.
+7. **나머지.** 두 방향에서 되풀이해 틀린 것(가려진 칼, 머리 크기, 칼 쥔 손)은 나머지 장의 `fixes.json`에도 미리 적고 `python draw.py W all`을 돌린다.
+8. **맞추고 검사.** `python bake.py W`, `python check.py W`. `build/check/<방향>.png`(빨간 선이 마네킹), `build/check/look_<방향>_1.png`(위가 그림, 아래가 마네킹), `build/preview.gif`를 **직접 본다.** 숫자는 볼 칸을 골라 줄 뿐이다. look 그림의 **주황 칸은 칼이 가려져 검사가 재지 못한 칸**이다. 칼이 손에서 나오는지, 엉뚱한 곳에 보이지 않는지 [빠짐없이 확대해 본다](references/lessons.md#칼이-몸에-가려질-때). 칸마다 새로 그린 그림의 깜박임은 `bake.py`가 [알아서 줄인다](references/lessons.md#재생하면-깜박일-때). 완성된 시트를 손으로 고치지 않는다. 다시 구우면 사라진다.
 9. **틀린 장만 다시.** 작업 폴더의 `fixes.json`에 칸 번호와 틀린 모양을 적고 그 장만 다시 그린다. 비율이 문제면 `SE1@a SE1@b`처럼 후보를 그린 뒤 `python check.py W --raw SE1`로 견주고, `python draw.py W pick SE1@a`로 고른다. 이전 그림은 `build/raw/old`에 남는다.
 10. **전달.** `build/sheet/`의 방향별 PNG와 `sprite.json`(칸 크기, 기준점, 칸별 시간, 타격 칸)을 게임에 넣는다.
 
@@ -49,8 +49,10 @@ description: 원화 한 장으로 여러 방향의 2D 공격·이동 스프라�
 | 앞으로 너무 나간다 | `motion.json`의 `travel`을 1보다 작게 | 아니다 |
 | 느리다, 타격이 약하다 | `motion.json`의 `ms` | 아니다 |
 | 여러 장의 머리가 크다 | `character.json`의 `guide_head`를 줄이고 `guide`부터 | 그 장들 |
+| 웅크린 장만 머리가 크다 | `character.json`의 `guide_head_sheet`에 그 장을 적고 `guide`부터 | 그 장 |
 | 한 장만 머리가 크다 | `fixes.json`에 틀린 양을 적고 후보 비교 | 그 장 |
 | 칼이 없다, 손이 바뀌었다 | `fixes.json` | 그 장 |
+| 칼이 등이나 무릎에서 튀어나왔다 | `fixes.json`에 주먹, 손잡이, 칼날의 앞뒤 순서를 적는다 | 그 장 |
 | 머리카락이 날려야 한다, 표정이 바뀌어야 한다 | `motion.json` 맨 위에 `"one_head": false` | 아니다 |
 | 손을 머리 위나 뒤로 넘긴 칸에서 손이 잘리거나 머리 둘레에 조각이 남는다 | 같은 곳에 `"one_head": false` | 아니다 |
 | 되돌아올 때 끊긴다 | 중간 자세 칸을 더한다 | 더한 장 |
@@ -65,6 +67,7 @@ description: 원화 한 장으로 여러 방향의 2D 공격·이동 스프라�
 | `height` | 완성 그림에서 선 키의 픽셀 수 |
 | `body` | 마네킹 체형. 길이는 키를 100으로 본 값. `hand`는 손목에서 손끝까지의 길이 |
 | `guide_head` | 안내 그림에서만 머리 공을 줄이는 비율 |
+| `guide_head_sheet` | 장마다 다른 `guide_head`. `{"S2": 0.7}`처럼 적으면 그 장을 그릴 때만 쓴다. 맞추기와 검사는 원래 안내 그림으로 한다 |
 | `build`, `design`, `weapon`, `style` | 체형, 생김새, 무기, 그림체. 그림 AI가 읽으므로 영어로 적는다 |
 
 ## motion.json
@@ -99,6 +102,7 @@ description: 원화 한 장으로 여러 방향의 2D 공격·이동 스프라�
 
 - 사용자가 마네킹을 승인했다.
 - `check.py`가 적은 칸을 모두 눈으로 봤고, 남겨 둔 것은 이유를 말할 수 있다.
+- `look_<방향>_*.png`의 주황 칸을 모두 확대해 봤다.
 - `preview.gif`를 원래 속도로 봤을 때 크기가 튀거나 디딘 발이 미끄러지지 않는다.
-- 첫 칸과 마지막 칸이 이어진다.
+- 첫 칸과 마지막 칸이 이어진다. 게임에 이미 대기 그림이 있으면 그 그림과도 나란히 놓고 봤다.
 - 확인하지 못한 방향이나 칸은 완료라고 하지 않고 그대로 알린다.

@@ -5,7 +5,8 @@
 
 보는 것: 머리 크기, 디딘 발의 미끄러짐, 마네킹과 겹치는 정도, 무기가 있는지와 각도.
 깜박임: 이웃한 칸 사이의 머리 흔들림, 자세가 같은 두 칸의 그림 차이, 장 사이의 머리색과 옷색.
-결과: build/check/<방향>.png (겹쳐 본 그림), build/check/report.json, 화면에는 다시 볼 칸만 적는다.
+결과: build/check/<방향>.png (겹쳐 본 그림), build/check/look_<방향>_<쪽>.png (위는 그림, 아래는 마네킹), build/check/report.json, 화면에는 다시 볼 칸만 적는다.
+look 그림에서 주황 테두리는 칼이 몸에 가렸거나 화면 쪽을 향해 숫자로 재지 못한 칸이다. 이 칸의 칼은 사람이 봐야 한다.
 숫자는 볼 칸을 골라 줄 뿐이다. 얼굴, 손, 옷, 칼 모양은 겹쳐 본 그림과 GIF로 사람이 확인한다.
 """
 import glob
@@ -20,10 +21,11 @@ from scipy import ndimage as nd
 
 import mannequin
 import steady
-from bake import all_heads, goal, measure, setup
-from common import CELL, DIRS, PER, WORKERS, load, references, save, view
+from bake import all_heads, chart, goal, measure, setup, warp
+from common import CELL, DIRS, PER, WORKERS, cell_box, load, references, save, view
 
 SHAPE, HEAD, SLIP, OVERLAP, ANGLE = 0.08, 0.09, 3, 0.45, 12      # 장의 머리·몸 비율 8%, 칸의 머리 9%, 발 키의 3%, 겹침 45%, 무기 12도
+PAGE, BIG = 16, 250                         # 나란히 보는 그림 한 쪽의 칸 수, 칸의 크기(픽셀)
 TONE, JUMP, SAME = 14, 3, 16                # 두 장의 색 차이 14, 이웃한 칸의 머리 흔들림 키의 3%, 자세가 같은 두 칸의 그림 차이 16
 
 
@@ -44,6 +46,24 @@ def blade(al, body, P, Q):
         if best is None or s > best[0] + 1e-6:
             best = (s, off)
     return best
+
+
+def side_by_side(folder, d, pairs):
+    """그림과 마네킹을 위아래로 놓는다. 이전 쪽이 남지 않게 먼저 치운다."""
+    for f in glob.glob(f'{folder}/build/check/look_{d}_*.png'):
+        os.remove(f)
+    for p in range(0, len(pairs), PAGE):
+        part = pairs[p:p + PAGE]
+        o = Image.new('RGB', (BIG * 8, (BIG * 2 + 8) * ((len(part) + 7) // 8)), (250, 248, 243))
+        t = ImageDraw.Draw(o)
+        for i, (a, b, eye) in enumerate(part):
+            x, y = i % 8 * BIG, i // 8 * (BIG * 2 + 8)
+            o.paste(a.resize((BIG, BIG), Image.LANCZOS), (x, y))
+            o.paste(b.resize((BIG, BIG), Image.LANCZOS), (x, y + BIG))
+            if eye:
+                t.rectangle((x + 1, y + 1, x + BIG - 2, y + BIG * 2 - 2), outline=(240, 128, 48), width=3)
+            t.text((x + 8, y + 6), str(p + i + 1), fill=(60, 50, 40))
+        o.save(f'{folder}/build/check/look_{d}_{p // PAGE + 1}.png')
 
 
 def compare(folder, name):
@@ -107,7 +127,7 @@ def one(a):
     k = U / lay['px']
     off = (side / 2 - CELL / 2 * k,) * 2
     rows = [r for r in lay['rows'] if r['dir'] == d]
-    bad, rep, last, tiles = [], [], {}, []
+    bad, rep, last, tiles, pairs = [], [], {}, [], []
     for i, (r, c) in enumerate(zip(rows, put['cells'])):
         im = np.asarray(Image.open(f'{folder}/build/placed/{d}/{i:02d}.png'))
         al = im[..., 3] > 128
@@ -139,6 +159,8 @@ def one(a):
                 say(f"디딘 {'오른발' if s == 'R' else '왼발'}이 키의 {abs(err - last[s]):.1f}% 미끄러짐")
             last[s] = err
             e['foot_' + s] = round(err, 1)
+        if 'blade_seen' in r:
+            e['blade_hidden'] = True             # 재는 데 성공했을 때만 아래에서 False 로 바꾼다. 가려진 칸, 화면 쪽을 향해 짧은 칸은 사람이 본다
         if r.get('blade_seen', 0) > 0.6:
             P, Q = (np.array(r[q]) * k + off[0] for q in ('hand', 'tip'))
             if np.hypot(*(Q - P)) > 12 * U:
@@ -151,13 +173,14 @@ def one(a):
                     elif abs(v[1]) > ANGLE:
                         say(f'무기 각도가 안내와 {abs(v[1])}도 다름')
         rep.append(e)
-        o = np.full((side, side, 3), (238, 234, 226), np.float32)
-        aa = im[..., 3:] / 255
-        o = o * (1 - aa) + im[..., :3] * aa
+        flat = lambda v: np.array((238, 234, 226), np.float32) * (1 - v[..., 3:] / 255) + v[..., :3] * (v[..., 3:] / 255.0)
+        o = flat(im.astype(np.float32))
+        doll = flat(warp(np.asarray(chart(f'{folder}/build/guide/{d}{i // PER + 1}.png').crop(cell_box(i % PER))), k, off[0], off[1], (side, side)).astype(np.float32))
+        m = round(side * 0.12)
+        pairs.append([Image.fromarray(v.clip(0, 255).astype(np.uint8)).crop((m, m, side - m, side - m)) for v in (o, doll)] + [e.get('blade_hidden', False)])
         edge = G ^ nd.binary_erosion(G, iterations=2)
         o[edge] = (230, 40, 60)
         t = Image.fromarray(o.astype(np.uint8))
-        m = round(side * 0.12)
         t = t.crop((m, m, side - m, side - m))
         ImageDraw.Draw(t).text((6, 4), str(i + 1), fill=(60, 50, 40))
         tiles.append(t)
@@ -172,6 +195,7 @@ def one(a):
     for i, t in enumerate(tiles):
         o.paste(t, (i % 8 * w, i // 8 * w))
     o.save(f'{folder}/build/check/{d}.png')
+    side_by_side(folder, d, pairs)
     return d, bad, rep, play
 
 
@@ -198,5 +222,5 @@ if __name__ == '__main__':
             print('   ', x)
         eye = [str(i + 1) for i, e in enumerate(r) if e.get('blade_hidden')]
         if eye:
-            print(f"    칼이 몸과 겹쳐 재지 못한 칸: {', '.join(eye)}번. 칼이 제대로 있는지 눈으로 보세요")
-    print(f'다시 볼 것 {n}개. 겹쳐 본 그림: {folder}/build/check/')
+            print(f"    칼을 재지 못한 칸(몸에 가렸거나 화면 쪽을 향함): {', '.join(eye)}번. look_{d}_*.png 의 주황 칸에서 칼이 손에서 나오는지, 엉뚱한 곳에 보이지 않는지 보세요")
+    print(f'다시 볼 것 {n}개. 겹쳐 본 그림과 나란히 본 그림(look_*): {folder}/build/check/')

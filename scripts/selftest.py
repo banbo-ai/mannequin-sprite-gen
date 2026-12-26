@@ -3,7 +3,7 @@
   python selftest.py [작업 폴더]
 
 마네킹 그림을 일부러 키우거나 줄이고 칸마다 다르게 밀어 놓은 뒤, bake.py 가 원래 크기와 자리를 되찾는지 잰다.
-한 칸은 칼을 지우고 한 칸은 칼을 돌려서 check.py 가 찾아내는지도 본다. 임시 폴더에서만 돌고 작업 폴더는 읽기만 한다.
+한 칸은 칼을 지우고 한 칸은 칼을 돌려서 check.py 가 찾아내는지, 재지 못한 칸을 빠짐없이 알리는지, 장 하나만 머리를 줄인 안내 그림이 그 장의 머리만 바꾸는지도 본다. 임시 폴더에서만 돌고 작업 폴더는 읽기만 한다.
 """
 import os
 import shutil
@@ -16,6 +16,7 @@ from scipy import ndimage as nd
 
 import bake
 import check
+import draw
 import mannequin
 import steady
 from common import SHEET, cell_box, load, save
@@ -46,10 +47,23 @@ def turnover():
     return max(np.abs(far(A) - far(B)).max(), *(np.abs(A[m] - C[m]).max() for m in steady.JOINTS)) < 1e-6 and B['Rk'][2, 2] < -0.5
 
 
+def one_sheet(t, lay):
+    """머리를 줄인 안내 그림은 그 장을 그릴 때만 쓰이고, 달라진 곳은 머리 둘레뿐인가."""
+    a, b = (np.asarray(Image.open(f'{t}/build/guide/{q}{DIR}1.png')).astype(int) for q in ('', 'draw/'))
+    diff, y, x = np.abs(a - b).max(-1) > 0, *np.mgrid[:SHEET[1], :SHEET[0]]
+    near, size = np.zeros_like(diff), mannequin.BODY['head_h'] * lay['px']
+    for r in [r for r in lay['rows'] if r['dir'] == DIR and r['cell'] < 8]:
+        x0, y0, _, _ = cell_box(r['cell'])
+        near |= np.hypot(x - r['head'][0] - x0, y - r['head'][1] - y0) < size
+    used = [draw.prompt(t, n)[2][-1].endswith(f) for n, f in ((f'{DIR}1', f'guide/draw/{DIR}1.png'), (f'{DIR}2', f'guide/{DIR}2.png'))]
+    return diff.any() and not (diff & ~near).any() and all(used)
+
+
 def main(src):
     with tempfile.TemporaryDirectory() as t:
         ch = load(f'{src}/character.json')
         ch['body']['guide_head'] = 1.0            # 마네킹을 그림 대신 쓰므로 머리 공을 원래 크기로 둔다
+        ch['guide_head_sheet'] = {f'{DIR}1': 0.8}
         save(f'{t}/character.json', ch)
         shutil.copy(f'{src}/motion.json', t)
         mannequin.guide(t, [DIR])
@@ -95,13 +109,19 @@ def main(src):
                 o.alpha_composite(big.crop((max(0, -(x0 + dx + (w - big.width) // 2)), max(0, -(y0 + dy + (h - big.height) // 2)), big.width, big.height)),
                                   (max(0, x0 + dx + (w - big.width) // 2), max(0, y0 + dy + (h - big.height) // 2)))
             o.save(f'{t}/build/raw/{DIR}{p}.png')
+        small = one_sheet(t, lay)
+        print('한 장만 머리를 줄인 안내 그림이 그 장의 머리만 바꿈', '통과' if small else '실패')
         over = turnover()
         print('몸을 거꾸로 돌려도 팔다리 길이가 그대로임', '통과' if over else '실패')
         bake.main(t, [DIR])
         put = load(f'{t}/build/placed/{DIR}.json')['cells']
         os.makedirs(f'{t}/build/check')
-        _, bad, _, play = check.one((t, DIR))
-        ok = over
+        _, bad, cells, play = check.one((t, DIR))
+        rows = [r for r in lay['rows'] if r['dir'] == DIR]
+        told = all(c['blade_hidden'] or 'blade_angle' in c for c in cells) and all(c['blade_hidden'] for c, r in zip(cells, rows) if r['blade_seen'] <= 0.6)
+        told &= os.path.exists(f'{t}/build/check/look_{DIR}_1.png')
+        print(f"칼을 재지 못한 칸 {sum(c['blade_hidden'] for c in cells)}개를 모두 알림", '통과' if told else '실패')
+        ok = over and small and told
         for p, (k, _, _) in WRONG.items():
             back = put[(p - 1) * 8]['scale'] * k
             good = abs(back - 1) < 0.02

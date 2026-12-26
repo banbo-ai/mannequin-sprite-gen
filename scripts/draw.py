@@ -123,7 +123,7 @@ def prompt(folder, name):
     poses = [f"  cell {i % PER + 1}: {k['say']}." + facts(rows[i], head_w) for i, k in enumerate(mo['keys']) if i // PER == p - 1]
     poses += [f'  cell {i + 1}: leave EMPTY.' for i in range(len(poses), PER)]
     return text.format(out=out, view=VIEW[d], poses='\n'.join(poses), design=ch['design'], weapon=ch['weapon'], style=ch['style'], fix=fix, **head), out, \
-        [hero, f'{folder}/build/reference/{d}.png', f'{folder}/build/guide/{base}.png']
+        [hero, f'{folder}/build/reference/{d}.png', f"{folder}/build/guide/{'draw/' if base in ch.get('guide_head_sheet', {}) else ''}{base}.png"]
 
 
 def put_away(path):

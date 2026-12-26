@@ -476,9 +476,9 @@ def guide(folder, dirs=DIRS):
             gy = round((CELL - (up + down) * px) / 2 + up * px)
             org = [(CELL / 2 - (b[0] + b[2]) / 2 * px, gy) for b in box]
             pics = list(ex.map(_one, [(*j, px, (side, side), o) for j, o in zip(js, org)], chunksize=4))
-            return px, [(pic, record(j[0], j[1], j[2], elev, px, o, T, names, 0)) for (pic, T, names), j, o in zip(pics, js, org)]
-        px, main = layout(jobs)
-        tpx, tmain = layout(turn)
+            return px, [(pic, record(j[0], j[1], j[2], elev, px, o, T, names, 0)) for (pic, T, names), j, o in zip(pics, js, org)], org
+        px, main, spot = layout(jobs)
+        tpx, tmain, _ = layout(turn)
     os.makedirs(f'{folder}/build/guide', exist_ok=True)
     n, rows = len(keys), []
     for a, d in enumerate(dirs):
@@ -490,6 +490,18 @@ def guide(folder, dirs=DIRS):
                 rows.append(r)
                 o.alpha_composite(pic, cell_box(i % PER)[:2])
             o.save(f'{folder}/build/guide/{d}{p + 1}.png')
+    for name, small in ch.get('guide_head_sheet', {}).items():          # 머리가 크게 그려지는 장은 머리 공만 더 줄인 안내 그림을 따로 둔다. 그릴 때만 쓰고, 맞추기와 검사는 원래 안내 그림으로 한다
+        d, p = name.rstrip('0123456789'), int(name.lstrip('NESW') or 0) - 1
+        if d not in DIRS or not 0 <= p < sheets(n):
+            raise SystemExit(f'guide_head_sheet 의 {name} 장은 없습니다')
+        if d not in dirs:
+            continue
+        o = Image.new('RGBA', SHEET, (0, 0, 0, 0))
+        for i in range(p * PER, min(n, p * PER + PER)):
+            pic, _, _ = picture(solve(keys[i], body), {**body, 'guide_head': small}, view(d, elev), px, (side, side), spot[dirs.index(d) * n + i])
+            o.alpha_composite(pic, cell_box(i % PER)[:2])
+        os.makedirs(f'{folder}/build/guide/draw', exist_ok=True)
+        o.save(f'{folder}/build/guide/draw/{name}.png')
     o = Image.new('RGBA', SHEET, (0, 0, 0, 0))
     for i, (pic, r) in enumerate(tmain):
         r['cell'] = i
